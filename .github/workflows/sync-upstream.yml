@@ -34,7 +34,7 @@ jobs:
       TARGET_BRANCH: master
     steps:
       - name: Checkout fork master branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: master
           fetch-depth: 0
@@ -42,7 +42,7 @@ jobs:
 
       - name: Resolve latest upstream official release
         id: upstream
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           UPSTREAM_SLUG: ${{ env.UPSTREAM_SLUG }}
           INPUT_TARGET_TAG: ${{ inputs.target_tag }}
@@ -279,7 +279,7 @@ jobs:
 
       - name: Publish fork GitHub Release
         if: steps.sync.outputs.status == 'synced' || steps.sync.outputs.status == 'publish_only'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           TARGET_TAG: ${{ steps.upstream.outputs.target_tag }}
           RELEASE_NAME: ${{ steps.upstream.outputs.release_name }}
@@ -326,7 +326,7 @@ jobs:
 
       - name: Close resolved sync alert issues
         if: steps.sync.outputs.status == 'synced'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           TARGET_TAG: ${{ steps.sync.outputs.target_tag }}
           CURRENT_BASE: ${{ steps.sync.outputs.current_base }}
@@ -358,7 +358,7 @@ jobs:
 
       - name: Alert via GitHub Issue on manual intervention needed
         if: contains(fromJSON('["conflict", "test_failed", "push_failed", "no_base"]'), steps.sync.outputs.status)
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         env:
           SYNC_STATUS: ${{ steps.sync.outputs.status }}
           TARGET_TAG: ${{ steps.sync.outputs.target_tag }}
