@@ -8,6 +8,7 @@ THEME_ROOT = (
     / "src/offline/firefox/MacTahoeLiquidKde"
 )
 HEADERBAR_URLBAR_CSS = THEME_ROOT / "MacTahoe/parts/headerbar-urlbar.css"
+CUSTOM_CHROME_CSS = THEME_ROOT / "customChrome.css"
 
 
 def _strip_css_comments(text: str) -> str:
@@ -36,7 +37,25 @@ def test_searchmode_switcher_rule_is_scoped_with_part():
     assert "#urlbar[searchmode] .searchmode-switcher::part(button)" in content
 
 
+def test_searchmode_switcher_height_override_in_custom_chrome():
+    """Ensure #urlbar and .searchmode-switcher match the 30px inner height on Firefox 161+ Nova UI."""
+    content = _strip_css_comments(
+        CUSTOM_CHROME_CSS.read_text(encoding="utf-8")
+    )
+    assert re.search(
+        r"#urlbar\s*\{[^}]*--urlbar-basic-component-size\s*:\s*30px\s*!important\s*;",
+        content,
+        flags=re.DOTALL,
+    )
+    assert re.search(
+        r"#urlbar\s+\.searchmode-switcher\s*\{[^}]*height\s*:\s*30px\s*!important\s*;",
+        content,
+        flags=re.DOTALL,
+    )
+
+
 if __name__ == "__main__":
     test_no_unscoped_moz_button_shadow_selector()
     test_searchmode_switcher_rule_is_scoped_with_part()
-    print("OK: Firefox popup button CSS scoping tests passed.")
+    test_searchmode_switcher_height_override_in_custom_chrome()
+    print("OK: Firefox popup button CSS scoping and alignment tests passed.")
