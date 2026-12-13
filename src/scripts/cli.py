@@ -387,7 +387,7 @@ def parse_args(argv: list[str]) -> ParsedArgs:
 
 
 # ── version checker ─────────────────────────────────────────────────────
-TAHOE_REPOSITORY = "lestercorderomurillo/macos-tahoe-liquid-kde"
+TAHOE_REPOSITORY = "ump40/macos-tahoe-liquid-kde"
 TAHOE_FETCH_URL = f"https://github.com/{TAHOE_REPOSITORY}.git"
 GITHUB_RELEASES_URL = f"https://api.github.com/repos/{TAHOE_REPOSITORY}/releases"
 
@@ -598,7 +598,7 @@ def _update_published_checkout(argv: list[str], prog: str, *, update_only: bool 
     details = {}
     latest = fetch_latest_release(details=details) if update_only else fetch_latest_release()
     from repository_cache import hint
-    hint('lestercorderomurillo/macos-tahoe-liquid-kde', latest)
+    hint(TAHOE_REPOSITORY, latest)
     if latest is None:
         if update_only:
             print(details.get("error") or "Invalid GitHub release response.", file=sys.stderr)
@@ -636,15 +636,38 @@ def _update_published_checkout(argv: list[str], prog: str, *, update_only: bool 
     if version is None or version.stdout.strip() != latest:
         warn(tr('Could not verify the published update — keeping the current checkout'))
         return 1
-    if git_ok("merge-base", "--is-ancestor", "HEAD", commit) is None:
-        note(tr('Update available: {current} → {latest}', current=current, latest=latest))
-        note(tr('Keeping local commits: the release is not a fast-forward'))
-        return 1
-    if (not _official_checkout() or not _repo_is_clean_git_checkout()
-            or git_ok("merge", "--ff-only", "--no-overwrite-ignore", commit) is None):
-        warn(tr('Could not apply the published update — keeping the current checkout'))
-        print("  https://github.com/lestercorderomurillo/macos-tahoe-liquid-kde/releases/tag/v" + latest)
-        return 1
+    is_ff = git_ok("merge-base", "--is-ancestor", "HEAD", commit) is not None
+    if is_ff:
+        if (not _official_checkout() or not _repo_is_clean_git_checkout()
+                or git_ok("merge", "--ff-only", "--no-overwrite-ignore", commit) is None):
+            warn(tr('Could not apply the published update — keeping the current checkout'))
+            print(f"  https://github.com/{TAHOE_REPOSITORY}/releases/tag/v" + latest)
+            return 1
+    else:
+        # Thin rebase-based fork releases are not fast-forward descendants of the
+        # previous release; allow resetting only when HEAD has no unpushed work.
+        ahead = git_ok("rev-list", "--count", "@{u}..HEAD")
+        head_oid = git_ok("rev-parse", "HEAD")
+        current_ref = git_ok("ls-remote", TAHOE_FETCH_URL, f"refs/tags/v{current}^{{}}", f"refs/tags/v{current}")
+        published_oids = {
+            line.split()[0]
+            for line in (current_ref.stdout.splitlines() if current_ref is not None else [])
+            if line.split()
+        }
+        on_published_head = head_oid is not None and head_oid.stdout.strip() in published_oids
+        has_no_unpushed = (ahead is not None and ahead.stdout.strip() == "0") or on_published_head
+        if not has_no_unpushed:
+            note(tr('Update available: {current} → {latest}', current=current, latest=latest))
+            note(tr('Keeping local commits: the release is not a fast-forward'))
+            return 1
+        if (not _official_checkout() or not _repo_is_clean_git_checkout()
+                or git_ok("reset", "--hard", commit) is None):
+            warn(tr('Could not apply the published update — keeping the current checkout'))
+            print(f"  https://github.com/{TAHOE_REPOSITORY}/releases/tag/v" + latest)
+            return 1
+        branch = git_ok("symbolic-ref", "--quiet", "--short", "HEAD")
+        if branch is not None and branch.stdout.strip():
+            _git("update-ref", f"refs/remotes/origin/{branch.stdout.strip()}", commit, capture=True)
 
     if update_only:
         print(f"Updated to v{latest}.")
