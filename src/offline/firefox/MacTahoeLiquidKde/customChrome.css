@@ -11,3 +11,12 @@
  * MacTahoe Liquid KDE project overrides belong here. The rest of this
  * directory is the pinned vinceliuice MacTahoe CSS/SVG fork; see ../UPSTREAM.md.
  */
+
+/* Fix search mode switcher vertical misalignment / bottom clipping in Firefox 161+ (Nova UI) */
+#urlbar {
+	--urlbar-basic-component-size: 30px !important;
+}
+
+#urlbar .searchmode-switcher {
+	height: 30px !important;
+}
