@@ -453,7 +453,8 @@ toolbarspring {
 	width: auto !important;
 }
 
-#main-button .button-background.labelled {
+#urlbar .searchmode-switcher[label]:not([label=""])::part(button),
+#urlbar[searchmode] .searchmode-switcher::part(button) {
 	min-height: 30px !important;
 	min-width: 30px !important;
 	background: var(--gnome-headerbar-button-hover-background) !important;
