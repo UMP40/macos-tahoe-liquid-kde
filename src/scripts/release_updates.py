@@ -57,10 +57,10 @@ def save_local_changes(project):
     if os.environ.get("GOLDEN_GATE_TAHOE_SOURCE"):
         raise ValueError("Explicit development checkout")
     if project == "Golden Gate" and golden:
-        root, slug = launcher_root, "macos-golden-gate-liquid-kde"
+        root, expected_repo = launcher_root, "lestercorderomurillo/macos-golden-gate-liquid-kde"
     elif project == "Tahoe":
-        slug = "macos-tahoe-liquid-kde"
-        root = launcher_root.parent / slug if golden else launcher_root
+        expected_repo = "ump40/macos-tahoe-liquid-kde"
+        root = launcher_root.parent / "macos-tahoe-liquid-kde" if golden else launcher_root
     else:
         raise ValueError("Unknown update checkout")
 
@@ -69,7 +69,7 @@ def save_local_changes(project):
                               capture_output=True, timeout=120).stdout.strip()
 
     if (not (root / ".git").exists() or Path(git("rev-parse", "--show-toplevel")) != root
-            or not _canonical_origin(git("remote", "get-url", "origin"), "lestercorderomurillo/" + slug)):
+            or not _canonical_origin(git("remote", "get-url", "origin"), expected_repo)):
         raise ValueError("The update checkout could not be verified.")
     if git("status", "--porcelain", "--untracked-files=all"):
         git("-c", "user.name=Liquid KDE Settings", "-c", "user.email=settings@localhost",
