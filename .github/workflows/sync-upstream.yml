@@ -1,0 +1,432 @@
+name: Sync Upstream Release (Rebase)
+
+on:
+  schedule:
+    # Check upstream official releases every 6 hours
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      target_tag:
+        description: 'Optional upstream release tag (e.g. v0.109.0); defaults to latest Recommended/LTS release'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Test rebase and regression checks without pushing or publishing a Release'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: sync-upstream-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_SLUG: lestercorderomurillo/macos-tahoe-liquid-kde
+      UPSTREAM_REPO: https://github.com/lestercorderomurillo/macos-tahoe-liquid-kde.git
+      TARGET_BRANCH: master
+    steps:
+      - name: Checkout fork master branch
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Resolve latest upstream official release
+        id: upstream
+        uses: actions/github-script@v7
+        env:
+          UPSTREAM_SLUG: ${{ env.UPSTREAM_SLUG }}
+          INPUT_TARGET_TAG: ${{ inputs.target_tag }}
+        with:
+          script: |
+            const [upOwner, upRepo] = process.env.UPSTREAM_SLUG.split('/');
+            const requested = (process.env.INPUT_TARGET_TAG || '').trim();
+            const semverRe = /^v(\d+)\.(\d+)\.(\d+)$/;
+            const parseVer = (tag) => {
+              const m = semverRe.exec(tag || '');
+              return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+            };
+            const cmpVer = (a, b) => {
+              for (let i = 0; i < 3; i++) {
+                if (a[i] !== b[i]) return a[i] - b[i];
+              }
+              return 0;
+            };
+
+            let target = null;
+            if (requested) {
+              const { data } = await github.rest.repos.getReleaseByTag({
+                owner: upOwner,
+                repo: upRepo,
+                tag: requested,
+              });
+              target = data;
+            } else {
+              const releases = await github.paginate(github.rest.repos.listReleases, {
+                owner: upOwner,
+                repo: upRepo,
+                per_page: 100,
+              });
+              for (const rel of releases) {
+                const tag = rel.tag_name || '';
+                if (!semverRe.test(tag)) continue;
+                if (rel.draft || rel.prerelease) continue;
+                const validNames = new Set([`${tag} (Recommended)`, `${tag} (LTS)`]);
+                if (!validNames.has(rel.name || '')) continue;
+                if (!target || cmpVer(parseVer(tag), parseVer(target.tag_name)) > 0) {
+                  target = rel;
+                }
+              }
+            }
+
+            if (!target) {
+              core.setFailed('Could not find an eligible upstream Recommended/LTS release.');
+              return;
+            }
+
+            const firstLine = (target.body || '').split(/\r?\n/)[0] || '';
+            const summaryLine = firstLine.startsWith('Update summary: ')
+              ? firstLine
+              : `Update summary: Rebased fork release tracking upstream ${target.tag_name}.`;
+
+            let forkHasRelease = false;
+            try {
+              await github.rest.repos.getReleaseByTag({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                tag: target.tag_name,
+              });
+              forkHasRelease = true;
+            } catch (err) {
+              if (err.status !== 404) throw err;
+            }
+
+            core.setOutput('target_tag', target.tag_name);
+            core.setOutput('release_name', target.name || `${target.tag_name} (Recommended)`);
+            core.setOutput('prerelease', String(Boolean(target.prerelease)));
+            core.setOutput('summary_line', summaryLine);
+            core.setOutput('upstream_url', target.html_url);
+            core.setOutput('fork_has_release', String(forkHasRelease));
+            core.info(`Resolved upstream release: ${target.tag_name} (${target.name}), fork_has_release=${forkHasRelease}`);
+
+      - name: Rebase master onto upstream release and run checks
+        id: sync
+        shell: bash
+        env:
+          TARGET_TAG: ${{ steps.upstream.outputs.target_tag }}
+          FORK_HAS_RELEASE: ${{ steps.upstream.outputs.fork_has_release }}
+          INPUT_TARGET_TAG: ${{ inputs.target_tag }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "$UPSTREAM_REPO"
+          # Store upstream tags in a private ref namespace so fork tags in refs/tags/* never collide
+          git fetch upstream '+refs/tags/*:refs/upstream-tags/*' --no-tags --quiet
+
+          if ! git rev-parse -q --verify "refs/upstream-tags/$TARGET_TAG" >/dev/null; then
+            echo "::error::Upstream tag '$TARGET_TAG' not found in refs/upstream-tags/."
+            exit 1
+          fi
+
+          CURRENT_BASE_TAG=$(
+            git for-each-ref --merged=HEAD --sort=-v:refname --format='%(refname:lstrip=2)' refs/upstream-tags/ \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | head -n 1 || true
+          )
+
+          echo "current_base=$CURRENT_BASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "target_tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+
+          echo "Current upstream base tag: ${CURRENT_BASE_TAG:-<none>}"
+          echo "Target upstream release tag: $TARGET_TAG"
+
+          if git merge-base --is-ancestor "refs/upstream-tags/$TARGET_TAG" HEAD; then
+            if [ "$FORK_HAS_RELEASE" = "true" ]; then
+              echo "Branch '$TARGET_BRANCH' already contains $TARGET_TAG and fork Release exists."
+              echo "status=up_to_date" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            echo "Branch '$TARGET_BRANCH' already contains $TARGET_TAG, but fork Release is missing."
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "status=dry_run_ok" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            set +e
+            TAG_OUT=$(git tag -f "$TARGET_TAG" HEAD && git push -f origin "refs/tags/$TARGET_TAG" 2>&1)
+            TAG_RC=$?
+            set -e
+            if [ "$TAG_RC" -ne 0 ]; then
+              echo "status=push_failed" >> "$GITHUB_OUTPUT"
+              {
+                echo "details<<SYNC_DETAILS_EOF"
+                echo "$TAG_OUT"
+                echo "SYNC_DETAILS_EOF"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "status=publish_only" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$CURRENT_BASE_TAG" ]; then
+            echo "status=no_base" >> "$GITHUB_OUTPUT"
+            {
+              echo "details<<SYNC_DETAILS_EOF"
+              echo "Could not find an upstream vX.Y.Z ancestor tag on branch '$TARGET_BRANCH'."
+              echo "SYNC_DETAILS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Never auto-downgrade if upstream tags an older LTS branch
+          if [ -z "$INPUT_TARGET_TAG" ]; then
+            NEWER=$(printf '%s\n%s\n' "$CURRENT_BASE_TAG" "$TARGET_TAG" | sort -V | tail -n 1)
+            if [ "$NEWER" != "$TARGET_TAG" ]; then
+              echo "Current base ($CURRENT_BASE_TAG) is newer than target ($TARGET_TAG); skipping."
+              echo "status=up_to_date" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          OLD_HEAD=$(git rev-parse HEAD)
+          echo "Custom commits to replay:"
+          git log --oneline "refs/upstream-tags/$CURRENT_BASE_TAG..HEAD"
+
+          # Attempt clean rebase onto the new upstream release tag
+          set +e
+          REBASE_OUT=$(git rebase --onto "refs/upstream-tags/$TARGET_TAG" "refs/upstream-tags/$CURRENT_BASE_TAG" HEAD 2>&1)
+          REBASE_RC=$?
+          set -e
+
+          if [ "$REBASE_RC" -ne 0 ]; then
+            CONFLICT_FILES=$(git diff --name-only --diff-filter=U || true)
+            git rebase --abort || true
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+            {
+              echo "details<<SYNC_DETAILS_EOF"
+              echo "Conflicted files:"
+              echo "${CONFLICT_FILES:-<unknown>}"
+              echo ""
+              echo "Rebase output:"
+              echo "$REBASE_OUT"
+              echo "SYNC_DETAILS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Run fork regression checks after rebase
+          set +e
+          TEST_OUT=$(
+            python3 tests/test_firefox_popup_buttons.py 2>&1 \
+              && python3 tests/test_fork_updater.py 2>&1
+          )
+          TEST_RC=$?
+          set -e
+
+          if [ "$TEST_RC" -ne 0 ]; then
+            echo "status=test_failed" >> "$GITHUB_OUTPUT"
+            {
+              echo "details<<SYNC_DETAILS_EOF"
+              echo "$TEST_OUT"
+              echo "SYNC_DETAILS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run succeeded: rebased cleanly onto $TARGET_TAG and tests passed."
+            echo "status=dry_run_ok" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Push rebased master and matching fork release tag
+          set +e
+          PUSH_OUT=$(
+            git push --force-with-lease="refs/heads/$TARGET_BRANCH:$OLD_HEAD" origin "HEAD:refs/heads/$TARGET_BRANCH" 2>&1 \
+              && git tag -f "$TARGET_TAG" HEAD 2>&1 \
+              && git push -f origin "refs/tags/$TARGET_TAG" 2>&1
+          )
+          PUSH_RC=$?
+          set -e
+
+          if [ "$PUSH_RC" -ne 0 ]; then
+            echo "status=push_failed" >> "$GITHUB_OUTPUT"
+            {
+              echo "details<<SYNC_DETAILS_EOF"
+              echo "$PUSH_OUT"
+              echo "SYNC_DETAILS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Successfully rebased '$TARGET_BRANCH' from $CURRENT_BASE_TAG onto $TARGET_TAG."
+          echo "status=synced" >> "$GITHUB_OUTPUT"
+
+      - name: Publish fork GitHub Release
+        if: steps.sync.outputs.status == 'synced' || steps.sync.outputs.status == 'publish_only'
+        uses: actions/github-script@v7
+        env:
+          TARGET_TAG: ${{ steps.upstream.outputs.target_tag }}
+          RELEASE_NAME: ${{ steps.upstream.outputs.release_name }}
+          PRERELEASE: ${{ steps.upstream.outputs.prerelease }}
+          SUMMARY_LINE: ${{ steps.upstream.outputs.summary_line }}
+          UPSTREAM_URL: ${{ steps.upstream.outputs.upstream_url }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const tag = process.env.TARGET_TAG;
+            const name = process.env.RELEASE_NAME;
+            const prerelease = process.env.PRERELEASE === 'true';
+            const body = [
+              process.env.SUMMARY_LINE,
+              '',
+              `Automated thin-fork release rebased onto upstream [${tag}](${process.env.UPSTREAM_URL}).`,
+            ].join('\n');
+
+            try {
+              const existing = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+              await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: existing.data.id,
+                name,
+                body,
+                draft: false,
+                prerelease,
+              });
+              core.info(`Updated existing release ${tag}`);
+            } catch (err) {
+              if (err.status !== 404) throw err;
+              const created = await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: tag,
+                name,
+                body,
+                draft: false,
+                prerelease,
+              });
+              core.info(`Published release ${tag}: ${created.data.html_url}`);
+            }
+
+      - name: Close resolved sync alert issues
+        if: steps.sync.outputs.status == 'synced'
+        uses: actions/github-script@v7
+        env:
+          TARGET_TAG: ${{ steps.sync.outputs.target_tag }}
+          CURRENT_BASE: ${{ steps.sync.outputs.current_base }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issues = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              per_page: 50,
+            });
+            for (const issue of issues.data) {
+              if (issue.title.startsWith('[Upstream Sync]')) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `Resolved automatically: \`master\` has been cleanly rebased from \`${process.env.CURRENT_BASE}\` onto \`${process.env.TARGET_TAG}\`, passed regression checks, and published the matching GitHub Release.`,
+                });
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                });
+              }
+            }
+
+      - name: Alert via GitHub Issue on manual intervention needed
+        if: contains(fromJSON('["conflict", "test_failed", "push_failed", "no_base"]'), steps.sync.outputs.status)
+        uses: actions/github-script@v7
+        env:
+          SYNC_STATUS: ${{ steps.sync.outputs.status }}
+          TARGET_TAG: ${{ steps.sync.outputs.target_tag }}
+          CURRENT_BASE: ${{ steps.sync.outputs.current_base }}
+          DETAILS: ${{ steps.sync.outputs.details }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const status = process.env.SYNC_STATUS;
+            const targetTag = process.env.TARGET_TAG;
+            const currentBase = process.env.CURRENT_BASE || '<previous-tag>';
+            const details = (process.env.DETAILS || '').slice(0, 6000);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+
+            const reasonMap = {
+              conflict: 'Rebase conflict',
+              test_failed: 'Regression test failed after rebase',
+              push_failed: 'Push rejected (likely missing SYNC_PAT with workflows permission)',
+              no_base: 'Could not locate upstream base tag',
+            };
+            const reason = reasonMap[status] || status;
+            const title = `[Upstream Sync] ${targetTag}: ${reason}`;
+
+            const body = [
+              `@${owner} Upstream released **\`${targetTag}\`** (current base: \`${currentBase}\`), and automatic rebase requires manual intervention.`,
+              '',
+              `- **Status**: \`${status}\` (${reason})`,
+              `- **Workflow run**: ${runUrl}`,
+              '',
+              '### Details',
+              '```text',
+              details,
+              '```',
+              '',
+              '### Manual Resolution',
+              '```bash',
+              "git fetch upstream '+refs/tags/*:refs/upstream-tags/*' --no-tags",
+              'git checkout master',
+              `git rebase --onto refs/upstream-tags/${targetTag} refs/upstream-tags/${currentBase} master`,
+              '# Resolve any conflicts, then verify:',
+              'python3 tests/test_firefox_popup_buttons.py && python3 tests/test_fork_updater.py',
+              'git push --force-with-lease origin master',
+              '```',
+              'After pushing `master`, run the `Sync Upstream Release (Rebase)` workflow once to publish the fork GitHub Release.',
+              status === 'push_failed'
+                ? '\n> **Tip**: Because rebasing replays `.github/workflows/sync-upstream.yml`, GitHub requires a repository secret `SYNC_PAT` (Fine-grained PAT with `Contents: Read and write` and `Workflows: Read and write`) for automated pushes.'
+                : '',
+            ].join('\n');
+
+            const openIssues = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = openIssues.data.find((i) => i.title === title);
+
+            if (existing) {
+              core.info(`Issue #${existing.number} already exists for "${title}"; skipping duplicate alert.`);
+            } else {
+              const created = await github.rest.issues.create({
+                owner,
+                repo,
+                title,
+                body,
+                assignees: [owner],
+              });
+              core.info(`Created alert issue #${created.data.number}: ${created.data.html_url}`);
+            }
+
+            core.setFailed(`Upstream sync to ${targetTag} requires manual intervention (${status}).`);
