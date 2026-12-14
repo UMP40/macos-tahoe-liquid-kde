@@ -146,23 +146,22 @@
 }
 
 /* Confirmation Hint */
-#confirmation-hint .panel-arrowcontent {
+#confirmation-hint {
+	--panel-background: var(--theme-primary-color) !important;
+	--panel-background-color: var(--theme-primary-color) !important;
+	--arrowpanel-background: var(--theme-primary-color) !important;
+	--panel-border-color: var(--gnome-button-suggested-action-border-color) !important;
+	--panel-color: white !important;
+	--panel-text-color: white !important;
+	color: white !important;
+}
+#confirmation-hint::part(content) {
 	background: var(--gnome-button-suggested-action-background) !important;
 	border-color: var(--gnome-button-suggested-action-border-color) !important;
+	color: white !important;
 }
-#confirmation-hint .panel-arrowcontent:hover {
-	background: var(--gnome-button-suggested-action-hover-background) !important;
-	border-color: var(--gnome-button-suggested-action-border-color) !important;
-}
-#confirmation-hint .panel-arrowcontent:active {
-	background: var(--gnome-button-suggested-action-active-background) !important;
-	border-color: var(--gnome-button-suggested-action-active-border-color) !important;
-}
-#confirmation-hint .panel-arrow {
-	fill: var(--gnome-button-suggested-action-border-color) !important;
-	stroke: var(--gnome-button-suggested-action-border-color) !important;
-}
-#confirmation-hint-message {
+#confirmation-hint-message,
+#confirmation-hint-description {
 	color: white !important;
 }
 
