@@ -331,7 +331,6 @@ xul|button[default], button.primary,
 .dialog-button-box button[default="true"],
 #appMenu-popup .panel-banner-item[notificationid="update-restart"],
 button.popup-notification-primary-button,
-#editBookmarkPanelDoneButton,
 #tracking-action-block {
 	color: white !important;
 	background-image: var(--gnome-button-suggested-action-background) !important;
@@ -345,8 +344,7 @@ button.popup-notification-primary-button,
 xul|button[default]:hover, button.primary:hover,
 .dialog-button-box button[default="true"]:hover,
 #appMenu-popup .panel-banner-item[notificationid="update-restart"]:hover,
-button.popup-notification-primary-button:hover,
-#editBookmarkPanelDoneButton:hover {
+button.popup-notification-primary-button:hover {
 	background-image: var(--gnome-button-suggested-action-hover-background) !important;
 	background-color: transparent !important;
 }
@@ -354,8 +352,7 @@ button.popup-notification-primary-button:hover,
 xul|button[default]:active, button.primary:active,
 .dialog-button-box button[default="true"]:active,
 #appMenu-popup .panel-banner-item[notificationid="update-restart"]:active,
-button.popup-notification-primary-button:active,
-#editBookmarkPanelDoneButton:active {
+button.popup-notification-primary-button:active {
 	background-image: var(--gnome-button-suggested-action-active-background) !important;
 	background-color: transparent !important;
 	border-color: var(--gnome-button-suggested-action-active-border-color) !important;
@@ -365,7 +362,6 @@ button.popup-notification-primary-button:active,
 }
 
 /* Buttons with destructive action */
-#editBookmarkPanelRemoveButton,
 .identity-popup-permission-remove-button,
 #PanelUI-panic-view-button {
 	color: white !important;
@@ -377,14 +373,12 @@ button.popup-notification-primary-button:active,
 	text-shadow: 0 -1px rgba(0, 0, 0, 0.5) !important;
 }
 
-#editBookmarkPanelRemoveButton:hover,
 .identity-popup-permission-remove-button:not(#hack):hover,
 #PanelUI-panic-view-button:hover {
 	background-image: var(--gnome-button-destructive-action-hover-background) !important;
 	background-color: transparent !important;
 }
 
-#editBookmarkPanelRemoveButton:active,
 .identity-popup-permission-remove-button:not(#hack):active,
 #PanelUI-panic-view-button:active {
 	background-image: var(--gnome-button-destructive-action-active-background) !important;
