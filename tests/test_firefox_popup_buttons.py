@@ -8,6 +8,8 @@ THEME_ROOT = (
     / "src/offline/firefox/MacTahoeLiquidKde"
 )
 HEADERBAR_URLBAR_CSS = THEME_ROOT / "MacTahoe/parts/headerbar-urlbar.css"
+BUTTONS_CSS = THEME_ROOT / "MacTahoe/parts/buttons.css"
+POPUPS_CONTENTS_CSS = THEME_ROOT / "MacTahoe/parts/popups-contents.css"
 CUSTOM_CHROME_CSS = THEME_ROOT / "customChrome.css"
 
 
@@ -54,8 +56,27 @@ def test_searchmode_switcher_height_override_in_custom_chrome():
     )
 
 
+def test_bookmark_moz_button_hosts_not_painted_by_legacy_rules():
+    """#editBookmarkPanelDoneButton and #editBookmarkPanelRemoveButton are <moz-button> hosts."""
+    content = _strip_css_comments(BUTTONS_CSS.read_text(encoding="utf-8"))
+    assert "#editBookmarkPanelDoneButton" not in content
+    assert "#editBookmarkPanelRemoveButton" not in content
+
+
+def test_confirmation_hint_uses_modern_panel_vars_and_part():
+    """Avoid white-on-white invisible confirmation-hint caused by obsolete .panel-arrowcontent."""
+    content = _strip_css_comments(
+        POPUPS_CONTENTS_CSS.read_text(encoding="utf-8")
+    )
+    assert "#confirmation-hint .panel-arrowcontent" not in content
+    assert "#confirmation-hint::part(content)" in content
+    assert "--panel-background-color:" in content
+
+
 if __name__ == "__main__":
     test_no_unscoped_moz_button_shadow_selector()
     test_searchmode_switcher_rule_is_scoped_with_part()
     test_searchmode_switcher_height_override_in_custom_chrome()
-    print("OK: Firefox popup button CSS scoping and alignment tests passed.")
+    test_bookmark_moz_button_hosts_not_painted_by_legacy_rules()
+    test_confirmation_hint_uses_modern_panel_vars_and_part()
+    print("OK: Firefox popup & bookmark CSS regression tests passed.")
