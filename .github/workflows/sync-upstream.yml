@@ -233,7 +233,8 @@ jobs:
           set +e
           TEST_OUT=$(
             python3 tests/test_firefox_popup_buttons.py 2>&1 \
-              && python3 tests/test_fork_updater.py 2>&1
+              && python3 tests/test_fork_updater.py 2>&1 \
+              && python3 tests/test_dock_floating_margin.py 2>&1
           )
           TEST_RC=$?
           set -e
@@ -399,7 +400,7 @@ jobs:
               'git checkout master',
               `git rebase --onto refs/upstream-tags/${targetTag} refs/upstream-tags/${currentBase} master`,
               '# Resolve any conflicts, then verify:',
-              'python3 tests/test_firefox_popup_buttons.py && python3 tests/test_fork_updater.py',
+              'python3 tests/test_firefox_popup_buttons.py && python3 tests/test_fork_updater.py && python3 tests/test_dock_floating_margin.py',
               'git push --force-with-lease origin master',
               '```',
               'After pushing `master`, run the `Sync Upstream Release (Rebase)` workflow once to publish the fork GitHub Release.',
