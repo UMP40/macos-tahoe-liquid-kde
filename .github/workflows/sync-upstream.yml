@@ -334,12 +334,21 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
-            const issues = await github.rest.issues.listForRepo({
-              owner,
-              repo,
-              state: 'open',
-              per_page: 50,
-            });
+            let issues;
+            try {
+              issues = await github.rest.issues.listForRepo({
+                owner,
+                repo,
+                state: 'open',
+                per_page: 50,
+              });
+            } catch (err) {
+              if (err.status === 410) {
+                core.info('Issues are disabled on this repository; skipping alert issue cleanup.');
+                return;
+              }
+              throw err;
+            }
             for (const issue of issues.data) {
               if (issue.title.startsWith('[Upstream Sync]')) {
                 await github.rest.issues.createComment({
@@ -409,25 +418,38 @@ jobs:
                 : '',
             ].join('\n');
 
-            const openIssues = await github.rest.issues.listForRepo({
-              owner,
-              repo,
-              state: 'open',
-              per_page: 50,
-            });
-            const existing = openIssues.data.find((i) => i.title === title);
+            await core.summary
+              .addHeading(title, 2)
+              .addRaw(body + '\n')
+              .write();
 
-            if (existing) {
-              core.info(`Issue #${existing.number} already exists for "${title}"; skipping duplicate alert.`);
-            } else {
-              const created = await github.rest.issues.create({
+            try {
+              const openIssues = await github.rest.issues.listForRepo({
                 owner,
                 repo,
-                title,
-                body,
-                assignees: [owner],
+                state: 'open',
+                per_page: 50,
               });
-              core.info(`Created alert issue #${created.data.number}: ${created.data.html_url}`);
+              const existing = openIssues.data.find((i) => i.title === title);
+
+              if (existing) {
+                core.info(`Issue #${existing.number} already exists for "${title}"; skipping duplicate alert.`);
+              } else {
+                const created = await github.rest.issues.create({
+                  owner,
+                  repo,
+                  title,
+                  body,
+                  assignees: [owner],
+                });
+                core.info(`Created alert issue #${created.data.number}: ${created.data.html_url}`);
+              }
+            } catch (err) {
+              if (err.status === 410) {
+                core.warning('Issues are disabled on this repository; conflict details were written to the job Step Summary instead.');
+              } else {
+                throw err;
+              }
             }
 
             core.setFailed(`Upstream sync to ${targetTag} requires manual intervention (${status}).`);
